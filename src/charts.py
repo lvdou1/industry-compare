@@ -10,6 +10,8 @@ from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
+import warnings
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -25,16 +27,18 @@ C1, C2, CG = "#1f4e79", "#c0504d", "#8c8c8c"
 
 
 def setup_font() -> str:
+    """找中文字体，找不到只警告不中断——否则 Linux/CI 上整条流水线会挂掉。"""
     available = {f.name for f in font_manager.fontManager.ttflist}
     for name in CANDIDATES:
         if name in available:
             plt.rcParams["font.sans-serif"] = [name]
             plt.rcParams["axes.unicode_minus"] = False
             return name
-    raise RuntimeError(
-        f"未找到中文字体，尝试过 {CANDIDATES}。请安装微软雅黑或 SimHei，"
-        "否则图中的中文会变成方块。"
+    warnings.warn(
+        f"未找到中文字体（试过 {CANDIDATES}），图里的中文会显示成方块。"
+        "安装微软雅黑或 SimHei 可解决。"
     )
+    return "（无中文字体，中文可能显示为方块）"
 
 
 def style(ax, title: str, xlabel: str, ylabel: str, source: str = "") -> None:
@@ -54,7 +58,7 @@ def style(ax, title: str, xlabel: str, ylabel: str, source: str = "") -> None:
         ax.figure.text(0.5, 0.008, source, ha="center", fontsize=8, color=CG)
 
 
-def chart_landscape(ind: pd.DataFrame, path: Path) -> None:
+def chart_landscape(ind: pd.DataFrame, path: Path, period: str) -> None:
     """图 1：全行业营收增速 × 毛利率气泡图。"""
     fig, ax = plt.subplots(figsize=(11, 7))
     x, y = ind["营收增速中位数_pct"], ind["毛利率中位数_pct"]
@@ -72,11 +76,13 @@ def chart_landscape(ind: pd.DataFrame, path: Path) -> None:
         if r["industry"] in marked:
             continue
         marked.add(r["industry"])
+        # 按所在象限决定偏移方向，避免标签盖住相邻气泡
+        dx, dy = (8, 6) if r["毛利率中位数_pct"] >= y.median() else (8, -12)
         ax.annotate(r["industry"], (r["营收增速中位数_pct"], r["毛利率中位数_pct"]),
-                    xytext=(7, 5), textcoords="offset points", fontsize=9, color="#333")
+                    xytext=(dx, dy), textcoords="offset points", fontsize=9, color="#333")
 
     style(ax, "图1  全行业营收增速与毛利率分布", "营收增速中位数（%）", "毛利率中位数（%）",
-          "气泡大小 = 行业公司家数　|　虚线 = 全体中位数　|　数据：东方财富 2026Q3 业绩报表")
+          f"气泡大小 = 行业公司家数　|　虚线 = 全体中位数　|　数据：东方财富 {period} 业绩报表")
     fig.tight_layout(rect=(0, 0.035, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
@@ -97,12 +103,7 @@ def chart_valuation(ind: pd.DataFrame, path: Path, top_n: int = 10) -> None:
     for i, v in enumerate(plot["PE分位中位数_pct"]):
         ax.text(v + 1.5, i, f"{v:.0f}%", va="center", fontsize=8.5, color="#444")
 
-    # 中间被省略的行业要标出来，否则读者会以为这里是连续排名
-    ax.annotate("— 中间行业省略 —", xy=(50, len(cheap)), fontsize=9, color=CG,
-                ha="center", va="center",
-                bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="none"))
-
-    style(ax, "图2  行业估值温度计：PE 处在三年历史的什么位置",
+    style(ax, f"图2  行业估值温度计：最贵 {top_n} 个 + 最便宜 {top_n} 个（中间省略）",
           "PE(TTM) 历史分位中位数（%）", "",
           "蓝 = 历史偏低位　红 = 历史偏高位　|　亏损公司不参与分位计算　|　数据：百度股市通 + 东方财富")
     ax.set_xlim(0, 108)
@@ -111,7 +112,7 @@ def chart_valuation(ind: pd.DataFrame, path: Path, top_n: int = 10) -> None:
     plt.close(fig)
 
 
-def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path) -> None:
+def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path, period: str) -> None:
     """图 3：行业内个股 —— 营收增速 × PE 分位。"""
     d = stk.dropna(subset=["PE历史分位_pct", "营收增速_pct"]).copy()
     if d.empty:
@@ -136,7 +137,7 @@ def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path) -> None
 
     style(ax, f"图3  {industry}：营收增速与估值分位（{len(d)} 家）",
           "营收同比增速（%）", "PE(TTM) 历史分位（%）",
-          "气泡大小 = 营收规模　|　绿 = 高增且便宜　红 = 低增且偏贵　|　数据：2026Q3 财报 + 三年 PE 分位")
+          f"气泡大小 = 营收规模　|　绿 = 高增且便宜　红 = 低增且偏贵　|　数据：{period} 财报 + 三年 PE 分位")
     fig.tight_layout(rect=(0, 0.045, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
@@ -176,15 +177,16 @@ def chart_distribution(all_df: pd.DataFrame, stk: pd.DataFrame,
     plt.close(fig)
 
 
-def main(all_df: pd.DataFrame, ind: pd.DataFrame, stk: pd.DataFrame, industry: str) -> None:
+def main(all_df: pd.DataFrame, ind: pd.DataFrame, stk: pd.DataFrame,
+         industry: str, period: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     used = setup_font()
     print(f"      中文字体: {used}")
 
     jobs = [
-        ("图1_全行业增速与毛利率.png", lambda p: chart_landscape(ind, p)),
+        ("图1_全行业增速与毛利率.png", lambda p: chart_landscape(ind, p, period)),
         ("图2_行业估值温度计.png", lambda p: chart_valuation(ind, p)),
-        ("图3_行业内增速与估值.png", lambda p: chart_industry_scatter(stk, industry, p)),
+        ("图3_行业内增速与估值.png", lambda p: chart_industry_scatter(stk, industry, p, period)),
         ("图4_估值分位分布.png", lambda p: chart_distribution(all_df, stk, industry, p)),
     ]
     for fname, fn in jobs:

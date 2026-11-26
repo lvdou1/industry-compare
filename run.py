@@ -51,7 +51,10 @@ def main() -> int:
     print(stk.head(8).to_string(index=False))
 
     print("\n=== 出图 ===")
-    charts.main(df, ind, stk, args.industry)
+    # 图注用报告期，改了 REPORT_DATE 图注会跟着变
+    rd = fetch.REPORT_DATE
+    period = f"{rd[:4]}Q{(int(rd[4:6]) + 2) // 3}"
+    charts.main(df, ind, stk, args.industry, period)
     return 0
 
 

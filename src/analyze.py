@@ -42,7 +42,8 @@ def industry_table(df: pd.DataFrame, min_stocks: int = MIN_STOCKS) -> pd.DataFra
         "PE中位数": g["pe"].median(),
         # 估值分位：只对有 PE 的公司取中位数，亏损公司不参与
         "PE分位中位数_pct": g["pe_pct"].median(),
-        "亏损家数占比_pct": g["pe"].apply(lambda s: (s <= 0).sum() / len(s) * 100),
+        # 分母只算有 PE 的公司，否则缺失值会被当成"非亏损"，系统性低估
+        "亏损家数占比_pct": g["pe"].apply(lambda s: (s <= 0).sum() / s.notna().sum() * 100),
     }).reset_index()
 
     tbl = tbl[tbl["家数"] >= min_stocks].copy()
@@ -52,6 +53,10 @@ def industry_table(df: pd.DataFrame, min_stocks: int = MIN_STOCKS) -> pd.DataFra
 
     # 给每个指标打行业排名（1 = 最好/最贵，按需解读）
     # 用可空整型 Int64：某些行业中位数可能为 NaN（全部缺失），普通 int 会直接报错
+    # 三个排名方向不同，看的时候注意：
+    #   营收增速排名 1 = 增速最高（降序）
+    #   毛利率排名   1 = 毛利率最高（降序）
+    #   PE分位排名   1 = 估值最便宜（升序）
     tbl["营收增速排名"] = tbl["营收增速中位数_pct"].rank(ascending=False, method="min").astype("Int64")
     tbl["毛利率排名"] = tbl["毛利率中位数_pct"].rank(ascending=False, method="min").astype("Int64")
     tbl["PE分位排名"] = tbl["PE分位中位数_pct"].rank(ascending=True, method="min").astype("Int64")

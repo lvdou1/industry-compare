@@ -67,13 +67,15 @@ def percentile_of_latest(series: pd.Series, window_days: int | None = None) -> d
     if len(s) < 60:                      # 历史太短，分位没有意义
         return {"pe": None, "pe_pct": None, "pe_median": None, "pe_days": len(s)}
     latest = float(s.iloc[-1])
+    # 中位数统一只取正 PE：亏损期混进去会把中位数拉成负数，与盈利股不可比
+    pos = s[s > 0]
+    med = round(float(pos.median()), 2) if len(pos) else None
     if latest <= 0:
-        return {"pe": latest, "pe_pct": None, "pe_median": float(s.median()), "pe_days": len(s)}
-    hist = s[s > 0]
+        return {"pe": latest, "pe_pct": None, "pe_median": med, "pe_days": len(s)}
     return {
         "pe": latest,
-        "pe_pct": round(float((hist < latest).mean() * 100), 1),
-        "pe_median": round(float(hist.median()), 2),
+        "pe_pct": round(float((pos < latest).mean() * 100), 1),
+        "pe_median": med,
         "pe_days": len(s),
     }
 
@@ -115,7 +117,8 @@ def fetch_valuations(codes: list[str], period: str = "近三年") -> pd.DataFram
         for i, fut in enumerate(as_completed(futures), 1):
             rows.append(fut.result())
             if len(rows) % 100 == 0 or i == len(todo):
-                batch = pd.DataFrame(rows)
+                # 只落盘成功的记录；失败的（pe 为空）不写，下次运行会重试
+                batch = pd.DataFrame([r for r in rows if r.get("pe") is not None])
                 header = not out.exists()
                 batch.to_csv(out, mode="a", header=header, index=False, encoding="utf-8-sig")
                 rows = []
