@@ -27,6 +27,9 @@ def main() -> int:
     ap.add_argument("--no-fetch", action="store_true", help="跳过取数")
     args = ap.parse_args()
 
+    # 输出目录可能被清掉，先确保存在，否则 to_csv 会直接抛 OSError
+    (ROOT / "output").mkdir(parents=True, exist_ok=True)
+
     if not args.no_fetch:
         fetch.main()
 
