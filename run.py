@@ -1,0 +1,56 @@
+"""
+一键：取数 → 行业对比 → 出图
+
+用法:
+    python run.py                      # 默认行业：医疗器械
+    python run.py -i 半导体            # 换一个行业
+    python run.py --no-fetch           # 跳过取数，用已有数据（改分析逻辑时用）
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
+
+import analyze
+import charts
+import fetch
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-i", "--industry", default="医疗器械", help="要深挖的细分行业")
+    ap.add_argument("--no-fetch", action="store_true", help="跳过取数")
+    args = ap.parse_args()
+
+    if not args.no_fetch:
+        fetch.main()
+
+    print("\n=== 分析 ===")
+    df = analyze.load()
+    ind = analyze.industry_table(df)
+    ind.to_csv(ROOT / "output" / "行业横向对比.csv", index=False, encoding="utf-8-sig")
+    print(f"行业层: {len(ind)} 个行业 -> output/行业横向对比.csv")
+    print(ind.head(5)[["industry", "家数", "营收增速中位数_pct",
+                       "毛利率中位数_pct", "PE分位中位数_pct"]].to_string(index=False))
+
+    if args.industry not in set(df["industry"]):
+        print(f"\n[跳过] 行业 '{args.industry}' 不在数据里")
+        return 0
+    stk = analyze.stock_table(df, args.industry)
+    stk.to_csv(ROOT / "output" / f"个股对比_{args.industry}.csv",
+               index=False, encoding="utf-8-sig")
+    print(f"\n个股层: {args.industry} {len(stk)} 只 -> output/个股对比_{args.industry}.csv")
+    print(stk.head(8).to_string(index=False))
+
+    print("\n=== 出图 ===")
+    charts.main(df, ind, stk, args.industry)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

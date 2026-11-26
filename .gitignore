@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 取数中间产物（financials.csv 由它整理而来，不入库）
+data/raw_yjbb.csv
