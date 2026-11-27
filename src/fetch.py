@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -64,11 +65,13 @@ def percentile_of_latest(series: pd.Series, window_days: int | None = None) -> d
     s = pd.to_numeric(series, errors="coerce").dropna()
     if window_days:
         s = s.tail(window_days)
-    if len(s) < 60:                      # 历史太短，分位没有意义
-        return {"pe": None, "pe_pct": None, "pe_median": None, "pe_days": len(s)}
-    latest = float(s.iloc[-1])
-    # 中位数统一只取正 PE：亏损期混进去会把中位数拉成负数，与盈利股不可比
+    # 分位只能用正 PE 算，所以要求「正 PE 的天数」够，而不是总记录数够——
+    # 否则一家三年只盈利过几天的公司也会算出极端分位
     pos = s[s > 0]
+    if len(pos) < 60:
+        return {"pe": float(s.iloc[-1]) if len(s) else None, "pe_pct": None,
+                "pe_median": None, "pe_days": len(pos)}
+    latest = float(s.iloc[-1])
     med = round(float(pos.median()), 2) if len(pos) else None
     if latest <= 0:
         return {"pe": latest, "pe_pct": None, "pe_median": med, "pe_days": len(s)}
@@ -95,9 +98,19 @@ def fetch_one_valuation(code: str, period: str = "近三年") -> dict:
     return {"code": code}
 
 
-def fetch_valuations(codes: list[str], period: str = "近三年") -> pd.DataFrame:
+def valuation_path(report_date: str = REPORT_DATE) -> Path:
+    """估值缓存按报告期分文件。
+
+    财报按季度更新，估值序列是"截至今天"的三年日频。如果两者共用一个缓存文件，
+    改了 REPORT_DATE 重跑会出现「新季度财报 + 旧日期估值」的静默混用。
+    """
+    return DATA / f"valuation_pe_{report_date}.csv"
+
+
+def fetch_valuations(codes: list[str], period: str = "近三年",
+                     report_date: str = REPORT_DATE) -> pd.DataFrame:
     """并发拉估值分位，增量落盘、支持断点续跑。"""
-    out = DATA / "valuation_pe.csv"
+    out = valuation_path(report_date)
     done: set[str] = set()
     if out.exists():
         old = pd.read_csv(out, dtype={"code": str})
@@ -115,7 +128,9 @@ def fetch_valuations(codes: list[str], period: str = "近三年") -> pd.DataFram
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
         futures = {ex.submit(fetch_one_valuation, c, period): c for c in todo}
         for i, fut in enumerate(as_completed(futures), 1):
-            rows.append(fut.result())
+            r = fut.result()
+            r["as_of"] = dt.date.today().isoformat()   # 记录抓取日期，输出里能看到
+            rows.append(r)
             if len(rows) % 100 == 0 or i == len(todo):
                 # 只落盘成功的记录；失败的（pe 为空）不写，下次运行会重试
                 batch = pd.DataFrame([r for r in rows if r.get("pe") is not None])
@@ -133,7 +148,7 @@ def fetch_valuations(codes: list[str], period: str = "近三年") -> pd.DataFram
 def main(scopes: str = "all") -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     fin = fetch_financials()
-    val = fetch_valuations(fin["code"].tolist())
+    val = fetch_valuations(fin["code"].tolist(), report_date=REPORT_DATE)
     ok = val["pe_pct"].notna().sum()
     print(f"\n完成：财报 {len(fin):,} 家，估值分位有效 {ok:,} 只"
           f"（{ok / len(fin) * 100:.0f}%，其余为亏损或上市不足）")

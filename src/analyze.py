@@ -16,11 +16,20 @@ OUT = ROOT / "output"
 
 # 行业样本门槛：低于这个家数的行业，中位数没有统计意义
 MIN_STOCKS = 15
+# 估值统计的独立门槛：有效 PE 分位不足这个数时，PE 相关列置空
+MIN_VALID_PE = 10
 
 
-def load() -> pd.DataFrame:
+def load(report_date: str | None = None) -> pd.DataFrame:
     fin = pd.read_csv(DATA / "financials.csv", dtype={"code": str})
-    val = pd.read_csv(DATA / "valuation_pe.csv", dtype={"code": str})
+    val_file = (DATA / f"valuation_pe_{report_date}.csv") if report_date else None
+    if val_file is None or not val_file.exists():
+        cands = sorted(DATA.glob("valuation_pe_*.csv"))
+        if not cands:
+            raise FileNotFoundError("找不到估值缓存，请先运行 --fetch")
+        val_file = cands[-1]
+    print(f"      估值数据: {val_file.name}")
+    val = pd.read_csv(val_file, dtype={"code": str})
     df = fin.merge(val, on="code", how="left")
     # 单位换算：营收/净利润转为亿元，便于阅读
     df["revenue_yi"] = df["revenue"] / 1e8
@@ -33,13 +42,15 @@ def industry_table(df: pd.DataFrame, min_stocks: int = MIN_STOCKS) -> pd.DataFra
     g = df.groupby("industry")
     tbl = pd.DataFrame({
         "家数": g.size(),
+        "有效PE家数": g["pe_pct"].count(),
         "营收中位数_亿": g["revenue_yi"].median(),
         "净利中位数_亿": g["profit_yi"].median(),
         "营收增速中位数_pct": g["revenue_yoy"].median(),
         "净利增速中位数_pct": g["profit_yoy"].median(),
         "毛利率中位数_pct": g["gross_margin"].median(),
         "ROE中位数_pct": g["roe"].median(),
-        "PE中位数": g["pe"].median(),
+        # 只用正 PE 取中位数：亏损股的负 PE 会把行业中位数拉到 0 以下，没有解释意义
+        "PE中位数": g["pe"].apply(lambda s: s[s > 0].median()),
         # 估值分位：只对有 PE 的公司取中位数，亏损公司不参与
         "PE分位中位数_pct": g["pe_pct"].median(),
         # 分母只算有 PE 的公司，否则缺失值会被当成"非亏损"，系统性低估
@@ -47,6 +58,10 @@ def industry_table(df: pd.DataFrame, min_stocks: int = MIN_STOCKS) -> pd.DataFra
     }).reset_index()
 
     tbl = tbl[tbl["家数"] >= min_stocks].copy()
+    # 估值相关的统计另设门槛：成分股够多不代表有效 PE 够多，
+    # 例如影视院线 18 家公司只有 4 个有效分位，这种"行业估值中位数"没有意义
+    thin = tbl["有效PE家数"] < MIN_VALID_PE
+    tbl.loc[thin, ["PE中位数", "PE分位中位数_pct"]] = float("nan")
     for c in tbl.columns:
         if c not in ("industry", "家数"):
             tbl[c] = tbl[c].round(1)
@@ -78,10 +93,16 @@ def stock_table(df: pd.DataFrame, industry: str) -> pd.DataFrame:
     })
     out = out.round(1)
     # 增速 vs 分位：判断"贵不贵"和"值不值"是否匹配
-    out["估值与增速"] = np.where(
-        (out["PE历史分位_pct"] > 70) & (out["营收增速_pct"] < 10), "贵且不涨",
-        np.where((out["PE历史分位_pct"] < 30) & (out["营收增速_pct"] > 20), "便宜且高增",
-                 np.where(out["PE历史分位_pct"].isna(), "PE失效(亏损)", "中性")))
+    out["估值与增速"] = np.select(
+        [
+            out["PE历史分位_pct"].isna() & out["PE_TTM"].isna(),
+            out["PE历史分位_pct"].isna() & (out["PE_TTM"] <= 0),
+            out["PE历史分位_pct"].isna(),
+            (out["PE历史分位_pct"] > 70) & (out["营收增速_pct"] < 10),
+            (out["PE历史分位_pct"] < 30) & (out["营收增速_pct"] > 20),
+        ],
+        ["无估值数据", "PE失效(亏损)", "正PE历史不足", "贵且不涨", "便宜且高增"],
+        default="中性")
     return out
 
 

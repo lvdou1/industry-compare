@@ -24,17 +24,18 @@ import fetch
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-i", "--industry", default="医疗器械", help="要深挖的细分行业")
-    ap.add_argument("--no-fetch", action="store_true", help="跳过取数")
+    # 默认离线：仓库自带数据，没网也能跑。要更新到新季度才加 --fetch
+    ap.add_argument("--fetch", action="store_true", help="联网重新取数（默认用仓库自带数据）")
     args = ap.parse_args()
 
     # 输出目录可能被清掉，先确保存在，否则 to_csv 会直接抛 OSError
     (ROOT / "output").mkdir(parents=True, exist_ok=True)
 
-    if not args.no_fetch:
+    if args.fetch:
         fetch.main()
 
     print("\n=== 分析 ===")
-    df = analyze.load()
+    df = analyze.load(fetch.REPORT_DATE)
     ind = analyze.industry_table(df)
     ind.to_csv(ROOT / "output" / "行业横向对比.csv", index=False, encoding="utf-8-sig")
     print(f"行业层: {len(ind)} 个行业 -> output/行业横向对比.csv")

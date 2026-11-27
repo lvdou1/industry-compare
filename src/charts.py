@@ -58,7 +58,7 @@ def style(ax, title: str, xlabel: str, ylabel: str, source: str = "") -> None:
         ax.figure.text(0.5, 0.008, source, ha="center", fontsize=8, color=CG)
 
 
-def chart_landscape(ind: pd.DataFrame, path: Path, period: str) -> None:
+def chart_landscape(ind: pd.DataFrame, path: Path, period: str) -> bool:
     """图 1：全行业营收增速 × 毛利率气泡图。"""
     fig, ax = plt.subplots(figsize=(11, 7))
     x, y = ind["营收增速中位数_pct"], ind["毛利率中位数_pct"]
@@ -86,9 +86,10 @@ def chart_landscape(ind: pd.DataFrame, path: Path, period: str) -> None:
     fig.tight_layout(rect=(0, 0.035, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
+    return True
 
 
-def chart_valuation(ind: pd.DataFrame, path: Path, top_n: int = 10) -> None:
+def chart_valuation(ind: pd.DataFrame, path: Path, top_n: int = 10) -> bool:
     """图 2：最便宜 / 最贵的行业（按 PE 历史分位中位数）。"""
     d = ind.dropna(subset=["PE分位中位数_pct"]).copy()
     cheap = d.nsmallest(top_n, "PE分位中位数_pct")
@@ -110,14 +111,15 @@ def chart_valuation(ind: pd.DataFrame, path: Path, top_n: int = 10) -> None:
     fig.tight_layout(rect=(0, 0.035, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
+    return True
 
 
-def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path, period: str) -> None:
+def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path, period: str) -> bool:
     """图 3：行业内个股 —— 营收增速 × PE 分位。"""
     d = stk.dropna(subset=["PE历史分位_pct", "营收增速_pct"]).copy()
-    if d.empty:
-        print("      [跳过] 该行业没有有效的 PE 分位数据")
-        return
+    if len(d) < 3:
+        print(f"      [跳过] 有效样本只有 {len(d)} 家，画不出散点")
+        return False
 
     fig, ax = plt.subplots(figsize=(10, 6.5))
     colors = np.where((d["PE历史分位_pct"] < 30) & (d["营收增速_pct"] > 20), "#2e7d32",
@@ -141,13 +143,17 @@ def chart_industry_scatter(stk: pd.DataFrame, industry: str, path: Path, period:
     fig.tight_layout(rect=(0, 0.045, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
+    return True
 
 
 def chart_distribution(all_df: pd.DataFrame, stk: pd.DataFrame,
-                       industry: str, path: Path) -> None:
+                       industry: str, path: Path) -> bool:
     """图 4：选定行业 vs 全市场的 PE 分位分布。"""
     mkt = all_df["pe_pct"].dropna()
     sub = stk["PE历史分位_pct"].dropna()
+    if len(sub) < 5:
+        print(f"      [跳过] 有效样本只有 {len(sub)} 家，分布图没有意义")
+        return False
     bins = np.arange(0, 101, 5)
 
     fig, ax = plt.subplots(figsize=(10, 5.8))
@@ -175,6 +181,7 @@ def chart_distribution(all_df: pd.DataFrame, stk: pd.DataFrame,
     fig.tight_layout(rect=(0, 0.035, 1, 1))
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)
+    return True
 
 
 def main(all_df: pd.DataFrame, ind: pd.DataFrame, stk: pd.DataFrame,
@@ -190,8 +197,16 @@ def main(all_df: pd.DataFrame, ind: pd.DataFrame, stk: pd.DataFrame,
         ("图4_估值分位分布.png", lambda p: chart_distribution(all_df, stk, industry, p)),
     ]
     for fname, fn in jobs:
-        fn(OUT / fname)
-        print(f"      {fname}")
+        p = OUT / fname
+        ok = fn(p)
+        if ok:
+            print(f"      {fname}")
+        else:
+            # 关键：跳过时必须删掉上一轮留下的同名图，
+            # 否则 README 会引用一张"上次行业"的旧图，看起来像跑成功了
+            if p.exists():
+                p.unlink()
+            print(f"      {fname} 未生成（已删除旧文件）")
 
 
 if __name__ == "__main__":
